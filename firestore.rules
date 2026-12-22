@@ -1,0 +1,96 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function s(v, max) { return v is string && v.size() <= max; }
+    function base(d) {
+      return d.sessionId is string && d.sessionId.size() <= 64
+        && d.createdAt is timestamp
+        && d.dateIST is string && d.dateIST.size() == 10
+        && d.source == 'website';
+    }
+
+    match /pageviews/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['sessionId','path','referrer','device','createdAt','dateIST','source'])
+        && base(request.resource.data)
+        && s(request.resource.data.path, 100)
+        && s(request.resource.data.referrer, 300)
+        && s(request.resource.data.device, 20);
+      allow read, update, delete: if false;
+    }
+
+    match /orders/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['sessionId','name','phone','type','payment','address','note','items','subtotal','deliveryCharge','total','studentDiscount','collegeName','paymentStatus','upiRef','status','createdAt','dateIST','source','orderId','deliveryCode','locationLink','locationLat','locationLng','locationAccuracy'])
+        && (!('orderId' in request.resource.data) || (s(request.resource.data.orderId, 20) && request.resource.data.orderId == id))
+        && (!('deliveryCode' in request.resource.data) || (request.resource.data.deliveryCode is string && request.resource.data.deliveryCode.size() == 4))
+        && (!('locationLink' in request.resource.data) || s(request.resource.data.locationLink, 200))
+        && (!('locationLat' in request.resource.data) || request.resource.data.locationLat is number)
+        && (!('locationLng' in request.resource.data) || request.resource.data.locationLng is number)
+        && (!('locationAccuracy' in request.resource.data) || request.resource.data.locationAccuracy is number)
+        && base(request.resource.data)
+        && s(request.resource.data.name, 80)
+        && s(request.resource.data.phone, 15)
+        && request.resource.data.type in ['Pickup', 'Home delivery', 'Saveetha Engineering College gate delivery (gate only, not hostel)']
+        && request.resource.data.payment in ['UPI', 'Cash']
+        && s(request.resource.data.address, 300)
+        && s(request.resource.data.note, 300)
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.items.size() <= 30
+        && request.resource.data.subtotal is int && request.resource.data.subtotal >= 0 && request.resource.data.subtotal <= 100000
+        && request.resource.data.deliveryCharge is int && request.resource.data.deliveryCharge >= 0 && request.resource.data.deliveryCharge <= 1000
+        && request.resource.data.total is int && request.resource.data.total >= 0 && request.resource.data.total <= 100000
+        && (!('studentDiscount' in request.resource.data) || request.resource.data.studentDiscount is bool)
+        && (!('collegeName' in request.resource.data) || s(request.resource.data.collegeName, 100))
+        && (!('paymentStatus' in request.resource.data) || s(request.resource.data.paymentStatus, 30))
+        && (!('upiRef' in request.resource.data) || s(request.resource.data.upiRef, 40))
+        && request.resource.data.status == 'sent_to_whatsapp';
+      allow read, update, delete: if false;
+    }
+
+    // Public delivery-status mirror: no phone/address/code until delivered.
+    // Anyone who knows the unguessable Order ID can read status (get only, no list).
+    // Marking delivered requires the customer's secret 4-digit code, checked
+    // against the private orders document — the shop cannot fake delivery.
+    match /orderStatus/{id} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.data.keys().hasOnly(['sessionId','orderId','status','type','total','createdAt','dateIST','source'])
+        && base(request.resource.data)
+        && request.resource.data.orderId == id
+        && s(request.resource.data.orderId, 20)
+        && request.resource.data.status == 'sent_to_whatsapp'
+        && s(request.resource.data.type, 90)
+        && request.resource.data.total is int && request.resource.data.total >= 0 && request.resource.data.total <= 100000;
+      allow update: if resource.data.status != 'delivered'
+        && request.resource.data.status == 'delivered'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','deliveryCode','deliveredAt'])
+        && request.resource.data.deliveryCode is string
+        && request.resource.data.deliveryCode.size() == 4
+        && request.resource.data.deliveryCode == get(/databases/$(database)/documents/orders/$(id)).data.deliveryCode
+        && request.resource.data.deliveredAt is timestamp;
+      allow delete: if false;
+    }
+
+    match /votes/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['sessionId','item','createdAt','dateIST','source'])
+        && base(request.resource.data)
+        && s(request.resource.data.item, 60);
+      allow read, update, delete: if false;
+    }
+
+    match /reviews/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['sessionId','name','item','rating','text','status','createdAt','dateIST','source'])
+        && base(request.resource.data)
+        && s(request.resource.data.name, 80)
+        && s(request.resource.data.item, 80)
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && s(request.resource.data.text, 1000)
+        && request.resource.data.status == 'pending';
+      allow read, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
